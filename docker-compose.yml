@@ -60,6 +60,7 @@ services:
       NUVIO_PUBLISHABLE_KEY: ${NUVIO_PUBLISHABLE_KEY:-sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN}
       HISTORY_INTERVAL: "300"
       WATCH_INTERVAL: "60"
+      LIVE_FRESHNESS: "360"
       LOG_LEVEL: "INFO"
 
 volumes:

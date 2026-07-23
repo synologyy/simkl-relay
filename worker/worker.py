@@ -50,6 +50,10 @@ DATABASE_URL = os.environ["DATABASE_URL"]
 
 HISTORY_INTERVAL = int(os.environ.get("HISTORY_INTERVAL", "300"))
 WATCH_INTERVAL = int(os.environ.get("WATCH_INTERVAL", "60"))
+# A Stremio item counts as "now playing" only if it was touched this recently.
+# Stremio syncs the playback position ~every 90 s while playing, so anything
+# older is a paused/abandoned item (e.g. a movie left at 3 %), not the screen.
+LIVE_FRESHNESS = int(os.environ.get("LIVE_FRESHNESS", "360"))
 # Simkl allows max 1 POST/second per client_id — stay just under it.
 SEND_DELAY = float(os.environ.get("SEND_DELAY", "1.1"))
 SEEN_CAP = 500
@@ -66,6 +70,16 @@ log = logging.getLogger("relay")
 
 def now_iso():
     return datetime.now(timezone.utc).isoformat()
+
+
+def parse_ts(val):
+    """Parse a Stremio ISO timestamp (…Z) into an aware datetime, or None."""
+    if not val:
+        return None
+    try:
+        return datetime.fromisoformat(str(val).replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
 
 def conn_label(conn):
@@ -687,14 +701,22 @@ def sync_watching_stremio(conn):
     except (PermissionError, requests.RequestException):
         return
 
-    cur = None
-    for it in items:  # newest-modified first
+    # Pick the *freshest* in-progress item, not just the first one found — and
+    # ignore anything not touched within LIVE_FRESHNESS, so an old abandoned
+    # item (a movie left at 3 %) can't masquerade as what's on screen now.
+    now = datetime.now(timezone.utc)
+    cur, cur_ts = None, None
+    for it in items:
         st = it.get("state") or {}
         off = st.get("timeOffset") or 0
         dur = st.get("duration") or 0
-        if dur and 0.01 <= off / dur < 0.95:
-            cur = it
-            break
+        if not (dur and 0.01 <= off / dur < 0.95):
+            continue
+        ts = parse_ts(st.get("lastWatched"))
+        if ts is None or (now - ts).total_seconds() > LIVE_FRESHNESS:
+            continue
+        if cur_ts is None or ts > cur_ts:
+            cur, cur_ts = it, ts
     if not cur:
         return
 
